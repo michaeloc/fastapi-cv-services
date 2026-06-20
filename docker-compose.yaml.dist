@@ -1,0 +1,31 @@
+services:
+
+  app:
+    restart: always
+    build: .
+    env_file:
+      - .env.dist
+    container_name: ai_api 
+    # networks:
+    #   - shared-network
+    ports:
+      - 8000:8000
+    volumes:
+      - ./app/:/app
+      - ms-ai-services-storage:/data
+      - ms-ai-services-root-cache:/root/.cache
+    command: sh -c "cp -r /data/* /data/"
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       cpus: 0.5
+    #       memory: 1200M
+    #     limits:
+    #       cpus: 1.0
+    #       memory: 2400M
+# networks:
+#   shared-network:
+#     external: true
+volumes:
+  ms-ai-services-root-cache:
+  ms-ai-services-storage:

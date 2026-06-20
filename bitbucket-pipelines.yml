@@ -1,0 +1,64 @@
+image: atlassian/pipelines-awscli:1.21.7
+
+definitions:
+  services:
+    docker:
+      memory: 7128
+
+pipelines:
+  pull-requests:
+    "**":
+      - parallel:
+        - step:
+           size: 2x
+           name: 'Build and Test'
+           script:
+             - (echo $GIT_SSH_CERTIFICATE | base64 -d > scripts/id_rsa) && docker build .
+           services:
+             - docker
+           caches:
+             - docker
+
+  branches:
+    main:
+      - step:
+         size: 2x
+         name: 'Build'
+         deployment: build
+         script:
+           - VERSION_TAG=$BITBUCKET_BUILD_NUMBER
+           # aws login
+           - eval $(aws ecr get-login --region ${AWS_DEFAULT_REGION} --no-include-email)
+           # docker
+           - |
+              docker build \
+                --build-arg IS_PRODUCTION=$IS_PRODUCTION \
+                --build-arg MLFLOW_USER=$MLFLOW_USER \
+                --build-arg MLFLOW_PASSWORD=$MLFLOW_PASSWORD \
+                --build-arg REMOTE_MLFLOW_SERVER=$REMOTE_MLFLOW_SERVER \
+                --build-arg MLFLOW_PORT=$MLFLOW_PORT \
+                -t ${AWS_REGISTRY_URL}/ms-ai-services:${VERSION_TAG}.0.0 \
+                .
+           - docker push ${AWS_REGISTRY_URL}/ms-ai-services:${VERSION_TAG}.0.0
+
+         services:
+             - docker
+         caches:
+             - docker
+      - step:
+           size: 2x
+           name: 'Deployment (via ArgoCD)'
+           deployment: homologation
+           trigger: 'manual'
+           script:
+           - apk add openssh
+           # Clone IaC repo and update image tag for ArgoCD deployment
+           - (echo $CI_CD_PRIVATE_SSH_KEY | base64 -d) > /tmp/deploy_key.key
+           - chmod 0400 /tmp/deploy_key.key
+           - GIT_SSH_COMMAND="ssh -i /tmp/deploy_key.key" git clone $IAC_REPO_URL
+           - cd iac-repo/argocd-apps-templates/homologation/ms-ai-services
+           - |-
+             sed "s/newTag:.*/newTag: \"$BITBUCKET_BUILD_NUMBER.0.0\"/g" -i kustomization.yaml
+           - |-
+             git -c user.name='CI Bot' -c user.email='ci@example.com' commit -am "feat: Bump docker image version to $BITBUCKET_BUILD_NUMBER.0.0"
+           - GIT_SSH_COMMAND="ssh -i /tmp/deploy_key.key" git push
